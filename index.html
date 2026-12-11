@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>it's coming...</title>
+<script>document.documentElement.classList.add('js')</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
@@ -13,9 +14,47 @@
   #bg{position:fixed;inset:0;width:100%;height:100%;z-index:0}
   h1{position:relative;z-index:1;margin:0;color:#e9ecff;text-align:center;letter-spacing:.06em;
      font:400 clamp(14px,3.4vw,34px)/1.2 'Press Start 2P',monospace}
-  h1 span{animation:d1 2s steps(1) infinite}
-  h1 span+span{animation-name:d2}
-  h1 span+span+span{animation-name:d3}
+  #stage{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:clamp(12px,3vh,32px);
+     transition:transform 1.8s cubic-bezier(.2,.7,.2,1)}
+  .js #stage:not(.in){transform:scale(1.12)}
+  h1 .d{animation:d1 2s steps(1) infinite}
+  h1 .d2{animation-name:d2}
+  h1 .d3{animation-name:d3}
+  h1.typing .d{visibility:hidden}
+  h1 .ghost{opacity:0}
+  /* lab entrance */
+  #intro{display:none;position:fixed;inset:0;z-index:5;cursor:pointer;overflow:hidden}
+  .js #intro{display:block}
+  .door{position:absolute;top:0;bottom:0;width:50.2%;transition:transform 1.1s cubic-bezier(.65,0,.35,1);
+     background:linear-gradient(90deg,rgba(255,255,255,.035),transparent 40%),
+       repeating-linear-gradient(180deg,#1d2026 0 44px,#0b0c0f 44px 48px)}
+  .door.l{left:0}.door.r{right:0;transform:scaleX(-1)}
+  .door::after{content:'';position:absolute;top:0;bottom:0;right:0;width:28px;border-left:4px solid #000;
+     background:repeating-linear-gradient(-45deg,#f2c84b 0 14px,#17130b 14px 28px)}
+  #intro.unlock .door{transition-duration:.15s}
+  #intro.unlock .door.l{transform:translateX(-8px)}
+  #intro.unlock .door.r{transform:translateX(8px) scaleX(-1)}
+  #intro.open{pointer-events:none}
+  #intro.open .door{transition-duration:1.1s}
+  #intro.open .door.l{transform:translateX(-101%)}
+  #intro.open .door.r{transform:translateX(101%) scaleX(-1)}
+  #intro::before{content:'';position:absolute;left:0;right:0;top:0;height:3px;z-index:3;background:#5ff3ff;
+     box-shadow:0 0 18px 5px rgba(95,243,255,.55);animation:scan .9s ease-in-out forwards}
+  @keyframes scan{to{top:100%;opacity:0}}
+  #intro::after{content:'';position:absolute;left:50%;top:0;bottom:0;width:2px;margin-left:-1px;z-index:1;
+     background:#d8ecff;box-shadow:0 0 22px 7px rgba(170,205,255,.5);opacity:0;transition:opacity .15s}
+  #intro.unlock::after{opacity:1}
+  #intro.open::after{opacity:0;transition-duration:.6s}
+  #panel{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;display:flex;align-items:center;
+     gap:12px;padding:14px 18px;background:#0b0c0f;border:4px solid #2c3038;box-shadow:0 0 0 4px #000;
+     font:10px/1 'Press Start 2P',monospace;color:#ff5a5a;white-space:nowrap;transition:opacity .25s}
+  #panel i{width:12px;height:12px;background:#ff3b3b;box-shadow:0 0 12px #ff3b3b;animation:blink .3s steps(1) infinite}
+  #panel b{font-weight:400}#panel b::after{content:'SCANNING...'}
+  .granted #panel{color:#5dff9a}
+  .granted #panel i{background:#3dff88;box-shadow:0 0 14px #3dff88;animation:none}
+  .granted #panel b::after{content:'ACCESS GRANTED'}
+  .open #panel{opacity:0}
+  @keyframes blink{50%{opacity:.25}}
   @keyframes d1{0%{opacity:0}25%{opacity:1}}
   @keyframes d2{0%{opacity:0}50%{opacity:1}}
   @keyframes d3{0%{opacity:0}75%{opacity:1}}
@@ -24,22 +63,28 @@
 </head>
 <body>
 <canvas id="bg"></canvas>
-<h1 aria-label="it's coming...">it's coming<span>.</span><span>.</span><span>.</span></h1>
-<canvas id="px" width="128" height="96"></canvas>
+<main id="stage">
+  <h1 aria-label="it's coming..."><span id="txt">it's coming</span><span class="d">.</span><span class="d d2">.</span><span class="d d3">.</span></h1>
+  <canvas id="px" width="128" height="96"></canvas>
+</main>
+<div id="intro" aria-hidden="true">
+  <div class="door l"></div><div class="door r"></div>
+  <div id="panel"><i></i><b></b></div>
+</div>
 <script>
 (() => {
 const W = 128, H = 96, FLOOR = 82, CX = 48, CY = FLOOR - 43;
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ---- character sprite (left half, mirrored) ----
-const PAL = {k:'#14101c',h:'#2a3f8f',H:'#4766c8',j:'#1b2663',y:'#f2c84b',d:'#4a2f22',s:'#f4c9a3',S:'#d69c7e',
+const PAL = {k:'#14101c',h:'#26262e',H:'#4a4a56',j:'#0f0f13',y:'#f2c84b',d:'#2c2833',D:'#1c1922',s:'#f4c9a3',S:'#d69c7e',
   e:'#1d1b2a',w:'#fff',q:'#f19a92',u:'#a4513f',r:'#d63a3f',R:'#932233',b:'#3b78d0',B:'#2a5296',z:'#d4dbe6',
   l:'#2a2530',p:'#3b3d50',P:'#2c2d3d',M:'#6e7787',m:'#b9c1cd',n:'#8f98a7',c:'#5ff3ff',v:'#12141b',g:'#39d17a'};
 const HALF = [
   '...........kkkkk','.........kkhhhhh','........khhhHHhh','.......khhHHHhhy','......khhHHhhhyy',
-  '......khhhhhhhhy','.....kjjjjjjjjjj','......kddddsssss','......kddsssssss','......kdssewssss',
-  '......kdsseessss','......kdsseessss','......kssqqsssss','......kssssssssu','.......kssssssss',
-  '........kkSSSSSS','.......krrrrrrrr','......krrRrrrrrr','.....kkbbbrRrrrr','....kbbbkbbbbbbz',
+  '......khhhhhhhhy','.....kjjjjjjjjjj','......kddddsssss','.....kDddsssssss','.....kDdssewssss',
+  '.....kDdsseessss','.....kDdsseessss','.....kDssqqsssss','.....kDssssssssu','.....kDkssssssss',
+  '.....kDDkkSSSSSS','.....kDkrrrrrrrr','......krrRrrrrrr','.....kkbbbrRrrrr','....kbbbkbbbbbbz',
   '....kbBbkbbbbbbz','....kbBbkbbbbbbz','....kbBbkbbbbbbz','....kbBbkbbbbbbz','....kbBbkbbbbbbz',
   '....kssskbbbbbbz','.....kkkkBBBBBBz','........klllllly','........kppppppp','........kpppppk.',
   '........kpPpppk.','........kkkkkkk.','..........kMMk..','..........MccM..','..........kMMk..',
@@ -49,8 +94,8 @@ const G = HALF.map(r => (r + [...r].reverse().join('')).split(''));
 const put = (x, y, rows) => rows.forEach((r, j) => [...r].forEach((ch, i) => G[y + j][x + i] = ch));
 put(19, 8, ['nMMn', 'Mccn', 'Mccn', 'nMMn']);                       // robot eye plate
 put(10, 20, ['MMMMM', 'MvcvM', 'MgvgM', 'MvgvM', 'MMMMM']);         // open chest panel
-const ARM = G.slice(18, 27).map(r => r.slice(23, 28));               // detached right arm
-for (let y = 18; y < 27; y++) for (let x = 24; x < 28; x++) G[y][x] = '.';
+const ARM = G.slice(19, 27).map(r => r.slice(23, 28));               // detached right arm
+for (let y = 19; y < 27; y++) for (let x = 24; x < 28; x++) G[y][x] = '.';
 put(24, 19, ['M', 'n', 'M', 'r.', 'rg', '.g']); G[20][25] = 'c';     // shoulder socket + wires
 
 const sprite = grid => {
@@ -105,7 +150,7 @@ const arms = {
   weld: makeArm({base: {x: 14, y: FLOOR - 9}, L1: 26, L2: 24, bend: -1, kind: 'weld', floor: true,
     targets: [{x: CX + 11, y: CY + 33}, {x: CX + 10, y: CY + 30}, {x: CX + 11, y: CY + 38}, {x: CX + 10, y: CY + 41}],
     work: [1.4, 3], color: [170, 205, 255]}),
-  solder: makeArm({base: {x: 102, y: 14}, L1: 28, L2: 28, bend: -1, kind: 'solder',
+  solder: makeArm({base: {x: 97, y: 21}, L1: 26, L2: 24, bend: -1, kind: 'solder', gantry: 29,
     targets: [{x: CX + 23, y: CY + 10}, {x: CX + 24, y: CY + 6}, {x: CX + 23, y: CY + 12}, {x: CX + 25, y: CY + 19}],
     work: [1.2, 2.6], color: [255, 150, 60]}),
   grip: makeArm({base: {x: 114, y: FLOOR - 9}, L1: 24, L2: 22, bend: 1, kind: 'grip', floor: true, seq: true,
@@ -133,6 +178,10 @@ function updateArm(a, dt) {
     while (!a.seq && n === a.idx) n = Math.floor(Math.random() * a.targets.length);
     a.idx = n; a.from = {...a.tip}; a.to = a.targets[n]; a.t = 0; a.state = 'move';
     a.dur = .35 + Math.hypot(a.to.x - a.from.x, a.to.y - a.from.y) / 22;
+  }
+  if (a.gantry) { // trolley slides along the ceiling beam to stay above-right of the work
+    const goal = (a.state === 'move' ? a.to : a.tip).x + a.gantry;
+    a.base.x += (goal - a.base.x) * Math.min(1, dt * 2.5);
   }
   const working = a.state === 'work' && (a.kind !== 'grip' || a.idx % 2 === 0);
   const target = working ? (a.kind === 'grip' ? .5 : reduce ? .85 : rnd(.5, 1)) : 0;
@@ -180,14 +229,31 @@ function drawBase(x) {
   c.fillStyle = ORL; c.fillRect(x - 5, FLOOR - 9, 10, 1);
   c.fillStyle = ORD; c.fillRect(x - 5, FLOOR - 5, 10, 1);
 }
-function drawMast(a) {
-  const x = a.base.x;
-  c.fillStyle = OUT; c.fillRect(x - 3, 0, 7, a.base.y);
-  c.fillStyle = '#4a505c'; c.fillRect(x - 2, 0, 5, a.base.y);
-  c.fillStyle = '#6b7280'; c.fillRect(x - 2, 0, 1, a.base.y);
-  c.fillStyle = OUT; c.fillRect(x - 5, a.base.y - 7, 11, 5);
-  c.fillStyle = OR; c.fillRect(x - 4, a.base.y - 6, 9, 3);
-  c.fillStyle = 'rgba(0,0,0,.55)'; c.fillRect(x - 5, 0, 11, 10); // fade into darkness
+function drawGantry(a) {
+  // steel I-beam across the ceiling, ends fading into the dark
+  const beam = [OUT, '#6b7280', '#4a505c', '#3a3f4b', OUT];
+  for (let x = 0; x < W; x++) {
+    c.globalAlpha = Math.min(1, x / 30, (W - 1 - x) / 30);
+    beam.forEach((col, j) => { c.fillStyle = col; c.fillRect(x, 1 + j, 1, 1); });
+    if (x % 8 === 4) { c.fillStyle = '#8f98a7'; c.fillRect(x, 3, 1, 1); }
+  }
+  c.globalAlpha = 1;
+  const x = R(a.base.x), y = a.base.y;
+  // trolley clamped around the beam
+  c.fillStyle = OUT; c.fillRect(x - 7, 0, 15, 11);
+  c.fillStyle = '#5a606c'; c.fillRect(x - 6, 0, 13, 10);
+  c.fillStyle = '#8f98a7'; c.fillRect(x - 6, 0, 13, 1); c.fillRect(x - 6, 7, 13, 1);
+  c.fillStyle = '#2a2e36'; c.fillRect(x - 6, 3, 13, 1);
+  c.fillStyle = '#c9d0da'; c.fillRect(x - 5, 5, 1, 1); c.fillRect(x + 5, 5, 1, 1);
+  // drop column
+  c.fillStyle = OUT; c.fillRect(x - 2, 10, 5, 4);
+  c.fillStyle = '#4a505c'; c.fillRect(x - 1, 10, 3, 4);
+  // inverted motor housing (mirrors the floor bases)
+  c.fillStyle = OUT; c.fillRect(x - 6, y - 9, 13, 8);
+  c.fillStyle = OR; c.fillRect(x - 5, y - 8, 11, 6);
+  c.fillStyle = ORL; c.fillRect(x - 5, y - 8, 11, 1);
+  c.fillStyle = ORD; c.fillRect(x - 5, y - 3, 11, 1);
+  c.fillStyle = '#1a1a1a'; c.fillRect(x - 3, y - 6, 7, 1);
 }
 
 // ---- sparks ----
@@ -229,6 +295,7 @@ function lights(time) {
   }
   const eye = .22 + .06 * Math.sin(time * 3);
   L.push({x: CX + 21, y: CY + 10, col: [95, 243, 255], i: eye, r: 16});
+  for (const l of L) l.i *= power;
   return L;
 }
 
@@ -267,10 +334,44 @@ function drawBg(L, time) {
 }
 
 // ---- main loop ----
-const h1 = document.querySelector('h1');
+const h1 = document.querySelector('h1'), txt = document.getElementById('txt');
+const intro = document.getElementById('intro'), stage = document.getElementById('stage');
+const FULL = txt.textContent, timers = [];
+let power = 0, powerStart = null, introDone = false;
+// fluorescent-tube style power-on: [seconds, level]
+const FLICK = [[0, 0], [.08, 1], [.14, 0], [.32, 0], [.38, .7], [.44, .15], [.6, 1]];
+const powerAt = t => FLICK.reduce((v, [k, p]) => t >= k ? p : v, 0);
+const setTyped = n => { txt.innerHTML = FULL.slice(0, n) + `<span class="ghost">${FULL.slice(n)}</span>`; };
+const at = (ms, f) => timers.push(setTimeout(f, ms));
+function type(n = 1) {
+  setTyped(n);
+  if (n < FULL.length) at(70, () => type(n + 1)); else h1.classList.remove('typing');
+}
+function finish() {
+  timers.forEach(clearTimeout);
+  intro.remove(); stage.style.transition = 'none'; stage.classList.add('in');
+  txt.textContent = FULL; h1.classList.remove('typing');
+  if (powerStart === null) powerStart = -1e9;
+  introDone = true; resize();
+}
+if (reduce) finish();
+else {
+  h1.classList.add('typing'); setTyped(0);
+  at(950, () => intro.classList.add('granted'));
+  at(1350, () => intro.classList.add('unlock'));
+  at(1500, () => { intro.classList.add('open'); stage.classList.add('in'); powerStart = performance.now(); });
+  at(2500, () => type());
+  at(2700, () => { intro.remove(); });
+  at(3400, () => { introDone = true; resize(); });
+  intro.addEventListener('click', finish);
+  addEventListener('keydown', () => intro.isConnected && !intro.classList.contains('open') && finish(), {once: true});
+}
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min(.05, (now - last) / 1000), time = now / 1000; last = now;
+  const rdt = Math.min(.05, (now - last) / 1000), time = now / 1000; last = now;
+  power = powerStart === null ? 0 : powerAt((now - powerStart) / 1000);
+  const dt = power >= 1 ? rdt : 0; // arms wait for the lab to power up
+  if (!introDone) { rect = px.getBoundingClientRect(); scale = rect.width / W; }
   for (const a of ARMS) updateArm(a, dt);
   const {weld, solder, grip} = arms;
   if (weld.working) emit(weld.tip.x, weld.tip.y, Math.random() * 6 * (dt * 60) | 0, 'weld');
@@ -280,7 +381,7 @@ function frame(now) {
 
   c.clearRect(0, 0, W, H);
   c.fillStyle = 'rgba(0,0,0,.6)'; c.fillRect(CX + 6, FLOOR - 1, 20, 1); c.fillRect(CX + 8, FLOOR, 16, 1);
-  drawMast(solder);
+  drawGantry(solder);
   drawBase(weld.base.x); drawBase(grip.base.x);
   c.drawImage(BODY, CX, CY);
   // live pixels: robot eye, chest led, knee cores
@@ -292,7 +393,7 @@ function frame(now) {
   c.fillStyle = `rgb(${R(40 + 55 * kc)},${R(120 + 123 * kc)},${R(140 + 115 * kc)})`;
   c.fillRect(CX + 11, CY + 33, 2, 1); c.fillRect(CX + 19, CY + 33, 2, 1);
   // detached arm follows gripper
-  c.drawImage(ARMSPR, R(grip.tip.x) - 5, R(grip.tip.y) - 4);
+  c.drawImage(ARMSPR, R(grip.tip.x) - 5, R(grip.tip.y) - 3);
   for (const a of ARMS) drawArm(a, time);
   drawSparks();
 
@@ -315,6 +416,7 @@ function frame(now) {
   const fade = pc.createLinearGradient(0, FLOOR, 0, H);
   fade.addColorStop(0, 'rgba(0,0,0,0)'); fade.addColorStop(1, 'rgba(0,0,0,1)');
   pc.fillStyle = fade; pc.fillRect(0, FLOOR, W, H - FLOOR);
+  if (power < 1) { pc.globalCompositeOperation = 'source-atop'; pc.fillStyle = `rgba(0,0,0,${1 - power * .85})`; pc.fillRect(0, 0, W, H); }
   pc.globalCompositeOperation = 'source-over';
 
   drawBg(L, time);
