@@ -472,7 +472,7 @@ const sound = (() => {
 // ---- jumpscares: green-screen clips, keyed live in WebGL ----
 const SCARES = ['freddy', 'bonnie', 'chica', 'foxy', 'toy-freddy', 'toy-bonnie', 'toy-chica', 'mangle',
   'golden-freddy', 'puppet'].map(n => `scares/${n}.mp4`);
-const SCARE_GAP = /[?&]scare/.test(location.search) ? [3, 6] : [25, 75]; // seconds between scares
+const SCARE_GAP = /[?&]scare/.test(location.search) ? [3, 6] : [10, 75]; // seconds between scares
 const scare = (() => {
   const cv = document.getElementById('scare'), gl = cv.getContext('webgl');
   const vid = document.createElement('video');
