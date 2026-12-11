@@ -39,7 +39,8 @@
   #intro.open .door.l{transform:translateX(-101%)}
   #intro.open .door.r{transform:translateX(101%) scaleX(-1)}
   #intro::before{content:'';position:absolute;left:0;right:0;top:0;height:3px;z-index:3;background:#5ff3ff;
-     box-shadow:0 0 18px 5px rgba(95,243,255,.55);animation:scan .9s ease-in-out forwards}
+     box-shadow:0 0 18px 5px rgba(95,243,255,.55);display:none}
+  #intro.go::before{display:block;animation:scan .9s ease-in-out forwards}
   @keyframes scan{to{top:100%;opacity:0}}
   #intro::after{content:'';position:absolute;left:50%;top:0;bottom:0;width:2px;margin-left:-1px;z-index:1;
      background:#d8ecff;box-shadow:0 0 22px 7px rgba(170,205,255,.5);opacity:0;transition:opacity .15s}
@@ -47,14 +48,20 @@
   #intro.open::after{opacity:0;transition-duration:.6s}
   #panel{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;display:flex;align-items:center;
      gap:12px;padding:14px 18px;background:#0b0c0f;border:4px solid #2c3038;box-shadow:0 0 0 4px #000;
-     font:10px/1 'Press Start 2P',monospace;color:#ff5a5a;white-space:nowrap;transition:opacity .25s}
-  #panel i{width:12px;height:12px;background:#ff3b3b;box-shadow:0 0 12px #ff3b3b;animation:blink .3s steps(1) infinite}
-  #panel b{font-weight:400}#panel b::after{content:'SCANNING...'}
+     font:10px/1 'Press Start 2P',monospace;color:#ffc04a;white-space:nowrap;transition:opacity .25s}
+  #panel i{width:12px;height:12px;background:#ffb020;box-shadow:0 0 12px #ffb020;animation:blink 1s steps(1) infinite}
+  #panel b{font-weight:400;animation:blink 1s steps(1) infinite}#panel b::after{content:'PRESS TO ENTER'}
+  .go #panel{color:#ff5a5a}
+  .go #panel i{background:#ff3b3b;box-shadow:0 0 12px #ff3b3b;animation-duration:.3s}
+  .go #panel b{animation:none}.go #panel b::after{content:'SCANNING...'}
   .granted #panel{color:#5dff9a}
   .granted #panel i{background:#3dff88;box-shadow:0 0 14px #3dff88;animation:none}
   .granted #panel b::after{content:'ACCESS GRANTED'}
   .open #panel{opacity:0}
   @keyframes blink{50%{opacity:.25}}
+  #mute{position:fixed;right:14px;bottom:14px;z-index:6;background:none;border:2px solid #2c3038;color:#7d8391;
+     padding:7px 9px;font:8px/1 'Press Start 2P',monospace;cursor:pointer}
+  #mute:hover{color:#e9ecff;border-color:#4a505c}
   @keyframes d1{0%{opacity:0}25%{opacity:1}}
   @keyframes d2{0%{opacity:0}50%{opacity:1}}
   @keyframes d3{0%{opacity:0}75%{opacity:1}}
@@ -71,6 +78,7 @@
   <div class="door l"></div><div class="door r"></div>
   <div id="panel"><i></i><b></b></div>
 </div>
+<button id="mute" hidden aria-pressed="false" title="Toggle sound (M)">SOUND ON</button>
 <script>
 (() => {
 const W = 128, H = 96, FLOOR = 82, CX = 48, CY = FLOOR - 43;
@@ -336,15 +344,103 @@ function drawBg(L, time) {
 // ---- main loop ----
 const h1 = document.querySelector('h1'), txt = document.getElementById('txt');
 const intro = document.getElementById('intro'), stage = document.getElementById('stage');
+const muteBtn = document.getElementById('mute');
 const FULL = txt.textContent, timers = [];
-let power = 0, powerStart = null, introDone = false;
+let power = 0, powerStart = null, introDone = false, started = false;
 // fluorescent-tube style power-on: [seconds, level]
 const FLICK = [[0, 0], [.08, 1], [.14, 0], [.32, 0], [.38, .7], [.44, .15], [.6, 1]];
 const powerAt = t => FLICK.reduce((v, [k, p]) => t >= k ? p : v, 0);
 const setTyped = n => { txt.innerHTML = FULL.slice(0, n) + `<span class="ghost">${FULL.slice(n)}</span>`; };
 const at = (ms, f) => timers.push(setTimeout(f, ms));
+
+// ---- sound: everything synthesized with Web Audio, no files ----
+const sound = (() => {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  let ctx, master, noise, hum, weld, solder, motors, on = true, lastPower = 0;
+  const prev = new Map();
+  function out(pan = 0) {
+    const g = ctx.createGain(); g.gain.value = 0;
+    if (pan && ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = pan; g.connect(p); p.connect(master); }
+    else g.connect(master);
+    return g;
+  }
+  function filt(type, f, q = 1) { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; }
+  function env(g, t, peak, d) { g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + .005); g.gain.exponentialRampToValueAtTime(1e-4, t + d); }
+  function tone(f, d, type, vol, pan = 0, fEnd, delay = 0) {
+    const t = ctx.currentTime + delay, o = ctx.createOscillator(), g = out(pan);
+    o.type = type; o.frequency.setValueAtTime(f, t);
+    if (fEnd) o.frequency.exponentialRampToValueAtTime(fEnd, t + d);
+    o.connect(g); env(g, t, vol, d); o.start(t); o.stop(t + d + .05);
+  }
+  function burst(d, type, f, vol, pan = 0, q = 1, fEnd, delay = 0) {
+    const t = ctx.currentTime + delay, s = ctx.createBufferSource(), fl = filt(type, f, q), g = out(pan);
+    s.buffer = noise; if (fEnd) fl.frequency.exponentialRampToValueAtTime(fEnd, t + d);
+    s.connect(fl); fl.connect(g); env(g, t, vol, d); s.start(t, Math.random()); s.stop(t + d + .05);
+  }
+  function loopNoise(fl, pan) { const s = ctx.createBufferSource(), g = out(pan); s.buffer = noise; s.loop = true; s.connect(fl); fl.connect(g); s.start(); return g; }
+  function loopOsc(freqs, fl, pan) {
+    const g = out(pan); fl.connect(g);
+    const oscs = freqs.map(([f, type]) => { const o = ctx.createOscillator(); o.type = type; o.frequency.value = f; o.connect(fl); o.start(); return o; });
+    return {g, osc: oscs[0]};
+  }
+  return {
+    init() {
+      if (ctx || !AC) return;
+      ctx = new AC(); ctx.resume();
+      master = ctx.createGain(); master.gain.value = .6;
+      const comp = ctx.createDynamicsCompressor(); master.connect(comp); comp.connect(ctx.destination);
+      const len = ctx.sampleRate * 2; noise = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = noise.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      hum = loopOsc([[55, 'sawtooth'], [110, 'sine']], filt('lowpass', 220), 0).g;
+      weld = loopNoise(filt('bandpass', 2600, .8), -.45);
+      solder = loopNoise(filt('highpass', 5200), .35);
+      motors = ARMS.map(a => loopOsc([[80, 'sawtooth']], filt('lowpass', 450), a === arms.weld ? -.5 : .45));
+      document.addEventListener('visibilitychange', () => document.hidden ? ctx.suspend() : ctx.resume());
+    },
+    toggle() {
+      if (!ctx) return;
+      on = !on; master.gain.setTargetAtTime(on ? .6 : 0, ctx.currentTime, .05);
+      muteBtn.textContent = on ? 'SOUND ON' : 'SOUND OFF'; muteBtn.setAttribute('aria-pressed', String(!on));
+    },
+    scan() {
+      if (!ctx) return;
+      tone(300, .9, 'sine', .05, 0, 1400);
+      for (let k = 0; k < 6; k++) tone(1200, .03, 'square', .035, 0, 0, k * .15);
+    },
+    granted() { if (ctx) { tone(880, .09, 'square', .06); tone(1320, .16, 'square', .06, 0, 0, .1); } },
+    clunk() { if (ctx) { tone(110, .35, 'sine', .5, 0, 38); burst(.18, 'lowpass', 500, .4); } },
+    slide() {
+      if (!ctx) return;
+      burst(1.1, 'bandpass', 900, .22, 0, .6, 300);
+      tone(48, 1.1, 'triangle', .25, 0, 62);
+      tone(70, .3, 'sine', .35, 0, 35, 1.05); burst(.25, 'lowpass', 300, .3, 0, 1, 0, 1.05);
+    },
+    tick() { if (ctx) tone(1600, .025, 'square', .025); },
+    update() {
+      if (!ctx) return;
+      const t = ctx.currentTime;
+      if (power > lastPower) { tone(120, .08, 'sawtooth', .06); burst(.04, 'highpass', 3000, .08); }
+      else if (power < lastPower) burst(.03, 'highpass', 2000, .05);
+      lastPower = power;
+      hum.gain.setTargetAtTime(power * .05, t, .05);
+      weld.gain.setTargetAtTime(arms.weld.i * (.06 + Math.random() * .3), t, .01);
+      if (arms.weld.working && Math.random() < .12) burst(.025, 'highpass', 2000, .15, -.45);
+      solder.gain.setTargetAtTime(arms.solder.i * (.015 + Math.random() * .04), t, .02);
+      ARMS.forEach((a, n) => {
+        const moving = a.state === 'move' && power >= 1, m = motors[n], k = Math.sin(Math.PI * a.t);
+        m.g.gain.setTargetAtTime(moving ? .012 + .04 * k : 0, t, .05);
+        m.osc.frequency.setTargetAtTime(70 + 160 * k, t, .05);
+        if (a === arms.grip && prev.get(a) === 'move' && a.state === 'work' && a.idx % 2 === 0) {
+          tone(180, .12, 'sine', .15, .45, 60); burst(.05, 'lowpass', 1200, .1, .45);
+        }
+        prev.set(a, a.state);
+      });
+    }
+  };
+})();
+
 function type(n = 1) {
-  setTyped(n);
+  setTyped(n); sound.tick();
   if (n < FULL.length) at(70, () => type(n + 1)); else h1.classList.remove('typing');
 }
 function finish() {
@@ -354,18 +450,27 @@ function finish() {
   if (powerStart === null) powerStart = -1e9;
   introDone = true; resize();
 }
-if (reduce) finish();
-else {
-  h1.classList.add('typing'); setTyped(0);
-  at(950, () => intro.classList.add('granted'));
-  at(1350, () => intro.classList.add('unlock'));
-  at(1500, () => { intro.classList.add('open'); stage.classList.add('in'); powerStart = performance.now(); });
+function start() {
+  if (started) return;
+  started = true; sound.init(); muteBtn.hidden = false;
+  if (reduce) return finish();
+  intro.classList.add('go'); sound.scan();
+  at(950, () => { intro.classList.add('granted'); sound.granted(); });
+  at(1350, () => { intro.classList.add('unlock'); sound.clunk(); });
+  at(1500, () => { intro.classList.add('open'); stage.classList.add('in'); powerStart = performance.now(); sound.slide(); });
   at(2500, () => type());
   at(2700, () => { intro.remove(); });
   at(3400, () => { introDone = true; resize(); });
-  intro.addEventListener('click', finish);
-  addEventListener('keydown', () => intro.isConnected && !intro.classList.contains('open') && finish(), {once: true});
 }
+h1.classList.add('typing'); setTyped(0);
+intro.addEventListener('click', () => started ? finish() : start());
+addEventListener('keydown', e => {
+  if (e.repeat) return;
+  if (!started) return start();
+  if (e.key === 'm' || e.key === 'M') return sound.toggle();
+  if (intro.isConnected && !intro.classList.contains('open')) finish();
+});
+muteBtn.addEventListener('click', () => sound.toggle());
 let last = performance.now();
 function frame(now) {
   const rdt = Math.min(.05, (now - last) / 1000), time = now / 1000; last = now;
@@ -373,6 +478,7 @@ function frame(now) {
   const dt = power >= 1 ? rdt : 0; // arms wait for the lab to power up
   if (!introDone) { rect = px.getBoundingClientRect(); scale = rect.width / W; }
   for (const a of ARMS) updateArm(a, dt);
+  sound.update();
   const {weld, solder, grip} = arms;
   if (weld.working) emit(weld.tip.x, weld.tip.y, Math.random() * 6 * (dt * 60) | 0, 'weld');
   if (solder.working && Math.random() < dt * 25) emit(solder.tip.x, solder.tip.y, 1 + (Math.random() * 2 | 0), 'solder');
