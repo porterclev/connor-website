@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>it's coming...</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden}
+  body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(12px,3vh,32px)}
+  #bg{position:fixed;inset:0;width:100%;height:100%;z-index:0}
+  h1{position:relative;z-index:1;margin:0;color:#e9ecff;text-align:center;letter-spacing:.06em;
+     font:400 clamp(14px,3.4vw,34px)/1.2 'Press Start 2P',monospace}
+  h1 span{animation:d1 2s steps(1) infinite}
+  h1 span+span{animation-name:d2}
+  h1 span+span+span{animation-name:d3}
+  @keyframes d1{0%{opacity:0}25%{opacity:1}}
+  @keyframes d2{0%{opacity:0}50%{opacity:1}}
+  @keyframes d3{0%{opacity:0}75%{opacity:1}}
+  #px{position:relative;z-index:1;image-rendering:crisp-edges;image-rendering:pixelated}
+</style>
+</head>
+<body>
+<canvas id="bg"></canvas>
+<h1 aria-label="it's coming...">it's coming<span>.</span><span>.</span><span>.</span></h1>
+<canvas id="px" width="128" height="96"></canvas>
+<script>
+(() => {
+const W = 128, H = 96, FLOOR = 82, CX = 48, CY = FLOOR - 43;
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---- character sprite (left half, mirrored) ----
+const PAL = {k:'#14101c',h:'#2a3f8f',H:'#4766c8',j:'#1b2663',y:'#f2c84b',d:'#4a2f22',s:'#f4c9a3',S:'#d69c7e',
+  e:'#1d1b2a',w:'#fff',q:'#f19a92',u:'#a4513f',r:'#d63a3f',R:'#932233',b:'#3b78d0',B:'#2a5296',z:'#d4dbe6',
+  l:'#2a2530',p:'#3b3d50',P:'#2c2d3d',M:'#6e7787',m:'#b9c1cd',n:'#8f98a7',c:'#5ff3ff',v:'#12141b',g:'#39d17a'};
+const HALF = [
+  '...........kkkkk','.........kkhhhhh','........khhhHHhh','.......khhHHHhhy','......khhHHhhhyy',
+  '......khhhhhhhhy','.....kjjjjjjjjjj','......kddddsssss','......kddsssssss','......kdssewssss',
+  '......kdsseessss','......kdsseessss','......kssqqsssss','......kssssssssu','.......kssssssss',
+  '........kkSSSSSS','.......krrrrrrrr','......krrRrrrrrr','.....kkbbbrRrrrr','....kbbbkbbbbbbz',
+  '....kbBbkbbbbbbz','....kbBbkbbbbbbz','....kbBbkbbbbbbz','....kbBbkbbbbbbz','....kbBbkbbbbbbz',
+  '....kssskbbbbbbz','.....kkkkBBBBBBz','........klllllly','........kppppppp','........kpppppk.',
+  '........kpPpppk.','........kkkkkkk.','..........kMMk..','..........MccM..','..........kMMk..',
+  '...........mn...','...........mn...','..........rmn...','..........rmn...','...........mn...',
+  '.........kMMMMk.','........kMmmmmk.','........kkkkkkk.'];
+const G = HALF.map(r => (r + [...r].reverse().join('')).split(''));
+const put = (x, y, rows) => rows.forEach((r, j) => [...r].forEach((ch, i) => G[y + j][x + i] = ch));
+put(19, 8, ['nMMn', 'Mccn', 'Mccn', 'nMMn']);                       // robot eye plate
+put(10, 20, ['MMMMM', 'MvcvM', 'MgvgM', 'MvgvM', 'MMMMM']);         // open chest panel
+const ARM = G.slice(18, 27).map(r => r.slice(23, 28));               // detached right arm
+for (let y = 18; y < 27; y++) for (let x = 24; x < 28; x++) G[y][x] = '.';
+put(24, 19, ['M', 'n', 'M', 'r.', 'rg', '.g']); G[20][25] = 'c';     // shoulder socket + wires
+
+const sprite = grid => {
+  const c = document.createElement('canvas'); c.width = grid[0].length; c.height = grid.length;
+  const x = c.getContext('2d');
+  grid.forEach((row, j) => row.forEach((ch, i) => { if (ch !== '.') { x.fillStyle = PAL[ch]; x.fillRect(i, j, 1, 1); } }));
+  return c;
+};
+const BODY = sprite(G), ARMSPR = sprite(ARM);
+
+// ---- canvases ----
+const bg = document.getElementById('bg'), bx = bg.getContext('2d');
+const px = document.getElementById('px'), pc = px.getContext('2d');
+const sc = document.createElement('canvas'); sc.width = W; sc.height = H;
+const c = sc.getContext('2d');
+let scale = 1, rect = {left: 0, top: 0};
+
+function resize() {
+  const dpr = devicePixelRatio || 1, h1 = document.querySelector('h1').offsetHeight;
+  const s = Math.max(1, Math.floor(Math.min(innerWidth * 0.96 / W, (innerHeight - h1 - 60) / H) * dpr));
+  px.style.width = W * s / dpr + 'px'; px.style.height = H * s / dpr + 'px';
+  scale = s / dpr;
+  bg.width = innerWidth; bg.height = innerHeight;
+  rect = px.getBoundingClientRect();
+}
+addEventListener('resize', resize);
+resize();
+document.fonts && document.fonts.ready.then(resize);
+
+// ---- pixel drawing helpers ----
+const OUT = '#120c0a', OR = '#e07a2c', ORL = '#ffb35e', ORD = '#8a4316', GR = '#8f98a7', GRL = '#c9d0da', GRD = '#3a3f4b';
+const R = Math.round;
+function seg(a, b, w, col) {
+  c.fillStyle = col;
+  const dx = b.x - a.x, dy = b.y - a.y, n = Math.max(1, R(Math.max(Math.abs(dx), Math.abs(dy)))), o = w >> 1;
+  for (let i = 0; i <= n; i++) c.fillRect(R(a.x + dx * i / n) - o, R(a.y + dy * i / n) - o, w, w);
+}
+function joint(p, s) {
+  const x = R(p.x) - (s >> 1), y = R(p.y) - (s >> 1);
+  c.fillStyle = OUT; c.fillRect(x - 1, y - 1, s + 2, s + 2);
+  c.fillStyle = GR; c.fillRect(x, y, s, s);
+  c.fillStyle = GRL; c.fillRect(x, y, s, 1);
+  c.fillStyle = GRD; c.fillRect(x + (s >> 1), y + (s >> 1), 1, 1);
+}
+const add = (a, b, k = 1) => ({x: a.x + b.x * k, y: a.y + b.y * k});
+const ease = t => t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+// ---- robot arms ----
+function makeArm(o) { return Object.assign({tip: {...o.targets[0]}, state: 'work', timer: rnd(.3, 1), idx: 0, t: 0, i: 0}, o); }
+const arms = {
+  weld: makeArm({base: {x: 14, y: FLOOR - 9}, L1: 26, L2: 24, bend: -1, kind: 'weld', floor: true,
+    targets: [{x: CX + 11, y: CY + 33}, {x: CX + 10, y: CY + 30}, {x: CX + 11, y: CY + 38}, {x: CX + 10, y: CY + 41}],
+    work: [1.4, 3], color: [170, 205, 255]}),
+  solder: makeArm({base: {x: 102, y: 14}, L1: 28, L2: 28, bend: -1, kind: 'solder',
+    targets: [{x: CX + 23, y: CY + 10}, {x: CX + 24, y: CY + 6}, {x: CX + 23, y: CY + 12}, {x: CX + 25, y: CY + 19}],
+    work: [1.2, 2.6], color: [255, 150, 60]}),
+  grip: makeArm({base: {x: 114, y: FLOOR - 9}, L1: 24, L2: 22, bend: 1, kind: 'grip', floor: true, seq: true,
+    targets: [{x: CX + 28, y: CY + 22}, {x: CX + 37, y: CY + 25}, {x: CX + 28, y: CY + 22}, {x: CX + 36, y: CY + 19}],
+    work: [1.2, 2.2], color: [90, 240, 255]})
+};
+const ARMS = [arms.solder, arms.grip, arms.weld];
+
+function ik(a) {
+  const dx = a.tip.x - a.base.x, dy = a.tip.y - a.base.y;
+  const d = Math.min(Math.hypot(dx, dy), a.L1 + a.L2 - .01);
+  const cb = Math.max(-1, Math.min(1, (a.L1 * a.L1 + d * d - a.L2 * a.L2) / (2 * a.L1 * d)));
+  const ang = Math.atan2(dy, dx) + a.bend * Math.acos(cb);
+  a.elbow = {x: a.base.x + a.L1 * Math.cos(ang), y: a.base.y + a.L1 * Math.sin(ang)};
+}
+
+function updateArm(a, dt) {
+  if (a.state === 'move') {
+    a.t = Math.min(1, a.t + dt / a.dur);
+    const k = ease(a.t);
+    a.tip = {x: a.from.x + (a.to.x - a.from.x) * k, y: a.from.y + (a.to.y - a.from.y) * k};
+    if (a.t >= 1) { a.state = 'work'; a.timer = rnd(...a.work); }
+  } else if ((a.timer -= dt) <= 0) {
+    let n = a.seq ? (a.idx + 1) % a.targets.length : a.idx;
+    while (!a.seq && n === a.idx) n = Math.floor(Math.random() * a.targets.length);
+    a.idx = n; a.from = {...a.tip}; a.to = a.targets[n]; a.t = 0; a.state = 'move';
+    a.dur = .35 + Math.hypot(a.to.x - a.from.x, a.to.y - a.from.y) / 22;
+  }
+  const working = a.state === 'work' && (a.kind !== 'grip' || a.idx % 2 === 0);
+  const target = working ? (a.kind === 'grip' ? .5 : reduce ? .85 : rnd(.5, 1)) : 0;
+  a.i += (target - a.i) * Math.min(1, dt * (working ? 30 : 10));
+  a.working = working;
+  ik(a);
+}
+
+function drawArm(a, time) {
+  const {base, elbow, tip} = a;
+  const len = Math.hypot(tip.x - elbow.x, tip.y - elbow.y) || 1;
+  const u = {x: (tip.x - elbow.x) / len, y: (tip.y - elbow.y) / len};
+  const neck = add(tip, u, a.kind === 'grip' ? -3 : -5);
+  const hl = p => add(p, Math.abs(u.x) > Math.abs(u.y) ? {x: 0, y: -1} : {x: -1, y: 0});
+  // outlines
+  seg(base, elbow, 6, OUT); seg(elbow, neck, 5, OUT); seg(neck, tip, a.kind === 'solder' ? 3 : 4, OUT);
+  // fills
+  seg(base, elbow, 4, OR); seg(hl(base), hl(elbow), 1, ORL);
+  seg(elbow, neck, 3, OR); seg(hl(elbow), hl(neck), 1, ORL);
+  seg(add(base, {x: 1, y: 1}), add(elbow, {x: 1, y: 1}), 1, ORD);
+  seg(neck, tip, a.kind === 'solder' ? 1 : 2, GR);
+  joint(base, 5); joint(elbow, 4); joint(neck, 2);
+  if (a.kind === 'grip') {
+    const p = {x: -u.y, y: u.x};
+    for (const sgn of [1, -1]) {
+      const s0 = add(add(tip, p, sgn * 2.5), u, -1), s1 = add(s0, u, 3);
+      seg(s0, s1, 3, OUT); seg(s0, s1, 1, GRL);
+    }
+  }
+  if (a.working && a.kind !== 'grip') {
+    const t = {x: R(tip.x), y: R(tip.y)};
+    c.fillStyle = a.kind === 'weld' ? '#fff' : '#ffe2a8'; c.fillRect(t.x, t.y, 1, 1);
+    if (a.kind === 'weld' && Math.random() < .55) {
+      c.fillStyle = '#bfe6ff';
+      c.fillRect(t.x - 1, t.y, 3, 1); c.fillRect(t.x, t.y - 1, 1, 3);
+    }
+  }
+}
+
+function drawBase(x) {
+  c.fillStyle = OUT; c.fillRect(x - 8, FLOOR - 4, 16, 4); c.fillRect(x - 6, FLOOR - 10, 12, 7);
+  c.fillStyle = '#3a3f4b'; c.fillRect(x - 7, FLOOR - 3, 14, 3);
+  c.fillStyle = '#5a606c'; c.fillRect(x - 7, FLOOR - 3, 14, 1);
+  c.fillStyle = OR; c.fillRect(x - 5, FLOOR - 9, 10, 5);
+  c.fillStyle = ORL; c.fillRect(x - 5, FLOOR - 9, 10, 1);
+  c.fillStyle = ORD; c.fillRect(x - 5, FLOOR - 5, 10, 1);
+}
+function drawMast(a) {
+  const x = a.base.x;
+  c.fillStyle = OUT; c.fillRect(x - 3, 0, 7, a.base.y);
+  c.fillStyle = '#4a505c'; c.fillRect(x - 2, 0, 5, a.base.y);
+  c.fillStyle = '#6b7280'; c.fillRect(x - 2, 0, 1, a.base.y);
+  c.fillStyle = OUT; c.fillRect(x - 5, a.base.y - 7, 11, 5);
+  c.fillStyle = OR; c.fillRect(x - 4, a.base.y - 6, 9, 3);
+  c.fillStyle = 'rgba(0,0,0,.55)'; c.fillRect(x - 5, 0, 11, 10); // fade into darkness
+}
+
+// ---- sparks ----
+const sparks = [];
+function emit(x, y, n, kind) {
+  for (let k = 0; k < n && sparks.length < 500; k++) {
+    const life = kind === 'weld' ? rnd(.25, .9) : rnd(.2, .5);
+    const sp = kind === 'weld' ? 70 : kind === 'solder' ? 30 : 18;
+    sparks.push({x, y, vx: rnd(-sp, sp) + (kind === 'weld' ? -25 : kind === 'grip' ? 10 : 0),
+      vy: rnd(-sp * 1.1, sp * .3), life, max: life, kind});
+  }
+}
+function updateSparks(dt) {
+  for (let i = sparks.length - 1; i >= 0; i--) {
+    const s = sparks[i];
+    s.vy += 240 * dt; s.x += s.vx * dt; s.y += s.vy * dt;
+    if (s.y > FLOOR - 1) { s.y = FLOOR - 1; s.vy *= -.35; s.vx *= .6; }
+    if ((s.life -= dt) <= 0) sparks.splice(i, 1);
+  }
+}
+const SPARKCOL = {weld: ['#ffffff', '#d8eeff', '#ffe680', '#ff9a30', '#b8400f'],
+  solder: ['#fff4d0', '#ffd070', '#ff9a30', '#d0601a', '#802808'],
+  grip: ['#ffffff', '#b0faff', '#5ff3ff', '#2a9ab0', '#155a6a']};
+function drawSparks() {
+  for (const s of sparks) {
+    const f = s.life / s.max, pal = SPARKCOL[s.kind];
+    c.fillStyle = pal[f > .8 ? 0 : f > .6 ? 1 : f > .4 ? 2 : f > .2 ? 3 : 4];
+    c.fillRect(R(s.x), R(s.y), 1, 1);
+    if (f > .6 && s.kind === 'weld') c.fillRect(R(s.x - s.vx * .012), R(s.y - s.vy * .012), 1, 1);
+  }
+}
+
+// ---- lights ----
+function lights(time) {
+  const L = [];
+  for (const a of ARMS) {
+    const p = a.kind === 'grip' ? {x: CX + 25, y: CY + 20} : a.tip;
+    L.push({x: p.x, y: p.y, col: a.color, i: a.i, r: a.kind === 'weld' ? 75 : a.kind === 'solder' ? 55 : 28});
+  }
+  const eye = .22 + .06 * Math.sin(time * 3);
+  L.push({x: CX + 21, y: CY + 10, col: [95, 243, 255], i: eye, r: 16});
+  return L;
+}
+
+function drawBg(L, time) {
+  const w = bg.width, h = bg.height, fy = rect.top + FLOOR * scale;
+  const S = p => ({x: rect.left + p.x * scale, y: rect.top + p.y * scale});
+  bx.globalCompositeOperation = 'source-over';
+  bx.fillStyle = '#000'; bx.fillRect(0, 0, w, h);
+  bx.globalCompositeOperation = 'lighter';
+  for (const l of L) {
+    if (l.i < .01) continue;
+    const p = S(l), r = l.r * scale, [cr, cg, cb] = l.col, rgba = a => `rgba(${cr},${cg},${cb},${a})`;
+    let g = bx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+    g.addColorStop(0, rgba(.32 * l.i)); g.addColorStop(.3, rgba(.11 * l.i)); g.addColorStop(1, rgba(0));
+    bx.fillStyle = g; bx.fillRect(p.x - r, p.y - r, 2 * r, 2 * r);
+    // glossy floor reflection: squashed glow + thin bright edge
+    const near = Math.max(0, 1 - (fy - p.y) / r);
+    if (near > 0) {
+      for (const [sy, a] of [[.16, .22], [.025, .5]]) {
+        bx.save(); bx.translate(p.x, fy); bx.scale(1.25, sy);
+        g = bx.createRadialGradient(0, 0, 0, 0, 0, r);
+        g.addColorStop(0, rgba(a * near * l.i)); g.addColorStop(1, rgba(0));
+        bx.fillStyle = g; bx.fillRect(-r, -r, 2 * r, 2 * r); bx.restore();
+      }
+    }
+  }
+  // wall panel seams + floor lines: dark lines that only show where light hits
+  bx.globalCompositeOperation = 'source-over';
+  bx.fillStyle = 'rgba(0,0,0,.6)';
+  const cell = 16 * scale, lw = Math.max(1, scale * .6);
+  for (let x = rect.left % cell; x < w; x += cell) bx.fillRect(x, 0, lw, fy);
+  for (let y = fy - cell; y > -cell; y -= cell) bx.fillRect(0, y, w, lw);
+  bx.fillStyle = 'rgba(0,0,0,.35)'; bx.fillRect(0, fy, w, h - fy);
+  bx.fillStyle = 'rgba(0,0,0,.5)';
+  for (let k = 1, y = fy; y < h; k++) { y += k * 3 * scale; bx.fillRect(0, y, w, lw); }
+}
+
+// ---- main loop ----
+const h1 = document.querySelector('h1');
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(.05, (now - last) / 1000), time = now / 1000; last = now;
+  for (const a of ARMS) updateArm(a, dt);
+  const {weld, solder, grip} = arms;
+  if (weld.working) emit(weld.tip.x, weld.tip.y, Math.random() * 6 * (dt * 60) | 0, 'weld');
+  if (solder.working && Math.random() < dt * 25) emit(solder.tip.x, solder.tip.y, 1 + (Math.random() * 2 | 0), 'solder');
+  if (grip.working && Math.random() < dt * 8) emit(CX + 25, CY + 20, 2, 'grip');
+  updateSparks(dt);
+
+  c.clearRect(0, 0, W, H);
+  c.fillStyle = 'rgba(0,0,0,.6)'; c.fillRect(CX + 6, FLOOR - 1, 20, 1); c.fillRect(CX + 8, FLOOR, 16, 1);
+  drawMast(solder);
+  drawBase(weld.base.x); drawBase(grip.base.x);
+  c.drawImage(BODY, CX, CY);
+  // live pixels: robot eye, chest led, knee cores
+  const eb = reduce ? 1 : .75 + .25 * Math.sin(time * 9) * (Math.random() < .03 ? 0 : 1);
+  c.fillStyle = `rgba(${R(95 * eb)},${R(243 * eb)},255,1)`; c.fillRect(CX + 20, CY + 9, 2, 2);
+  c.fillStyle = '#fff'; c.fillRect(CX + 21, CY + 9, 1, 1);
+  c.fillStyle = (time * 2 | 0) % 2 ? '#ff4040' : '#39d17a'; c.fillRect(CX + 13, CY + 23, 1, 1);
+  const kc = .6 + .4 * Math.sin(time * 4);
+  c.fillStyle = `rgb(${R(40 + 55 * kc)},${R(120 + 123 * kc)},${R(140 + 115 * kc)})`;
+  c.fillRect(CX + 11, CY + 33, 2, 1); c.fillRect(CX + 19, CY + 33, 2, 1);
+  // detached arm follows gripper
+  c.drawImage(ARMSPR, R(grip.tip.x) - 5, R(grip.tip.y) - 4);
+  for (const a of ARMS) drawArm(a, time);
+  drawSparks();
+
+  const L = lights(time);
+  c.globalCompositeOperation = 'source-atop';
+  for (const l of L) {
+    if (l.i < .05) continue;
+    const r = l.r * .45, g = c.createRadialGradient(l.x, l.y, 0, l.x, l.y, r), [cr, cg, cb] = l.col;
+    g.addColorStop(0, `rgba(${cr},${cg},${cb},${.3 * l.i})`); g.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
+    c.fillStyle = g; c.fillRect(l.x - r, l.y - r, 2 * r, 2 * r);
+  }
+  c.globalCompositeOperation = 'source-over';
+
+  // compose with floor reflection
+  pc.clearRect(0, 0, W, H);
+  pc.drawImage(sc, 0, 0);
+  pc.save(); pc.globalAlpha = .2; pc.translate(0, 2 * FLOOR); pc.scale(1, -1);
+  pc.drawImage(sc, 0, 0, W, FLOOR, 0, 0, W, FLOOR); pc.restore();
+  pc.globalCompositeOperation = 'destination-out';
+  const fade = pc.createLinearGradient(0, FLOOR, 0, H);
+  fade.addColorStop(0, 'rgba(0,0,0,0)'); fade.addColorStop(1, 'rgba(0,0,0,1)');
+  pc.fillStyle = fade; pc.fillRect(0, FLOOR, W, H - FLOOR);
+  pc.globalCompositeOperation = 'source-over';
+
+  drawBg(L, time);
+  h1.style.textShadow = `0 0 ${R(6 + 10 * weld.i)}px rgba(170,205,255,${(.15 + .55 * weld.i).toFixed(2)}),` +
+    `0 0 14px rgba(255,150,60,${(.35 * solder.i).toFixed(2)})`;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
