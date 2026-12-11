@@ -61,6 +61,8 @@
   @keyframes blink{50%{opacity:.25}}
   #mute{position:fixed;right:14px;bottom:14px;z-index:6;background:none;border:2px solid #2c3038;color:#7d8391;
      padding:7px 9px;font:8px/1 'Press Start 2P',monospace;cursor:pointer}
+  #scare{position:fixed;left:50%;top:50%;z-index:8;width:max(100vw,177.78vh);height:max(56.25vw,100vh);
+     transform:translate(-50%,-50%);pointer-events:none}
   #mute:hover{color:#e9ecff;border-color:#4a505c}
   @keyframes d1{0%{opacity:0}25%{opacity:1}}
   @keyframes d2{0%{opacity:0}50%{opacity:1}}
@@ -78,6 +80,7 @@
   <div class="door l"></div><div class="door r"></div>
   <div id="panel"><i></i><b></b></div>
 </div>
+<canvas id="scare" width="1280" height="720" hidden></canvas>
 <button id="mute" hidden aria-pressed="false" title="Toggle sound (M)">SOUND ON</button>
 <script>
 (() => {
@@ -416,6 +419,10 @@ const sound = (() => {
       tone(70, .3, 'sine', .35, 0, 35, 1.05); burst(.25, 'lowpass', 300, .3, 0, 1, 0, 1.05);
     },
     tick() { if (ctx) tone(1600, .025, 'square', .025); },
+    media(el) { // route a media element through the master volume (so mute applies)
+      if (!ctx) return null;
+      const g = ctx.createGain(); ctx.createMediaElementSource(el).connect(g); g.connect(master); return g;
+    },
     update() {
       if (!ctx) return;
       const t = ctx.currentTime;
@@ -439,6 +446,71 @@ const sound = (() => {
   };
 })();
 
+// ---- jumpscares: green-screen clips, keyed live in WebGL ----
+const SCARES = ['scares/freddy.mp4'];
+const SCARE_GAP = /[?&]scare/.test(location.search) ? [3, 6] : [25, 75]; // seconds between scares
+const scare = (() => {
+  const cv = document.getElementById('scare'), gl = cv.getContext('webgl');
+  const vid = document.createElement('video');
+  vid.playsInline = true; vid.preload = 'auto';
+  vid.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none';
+  document.body.append(vid);
+  let ok = !!gl, gain = null, playing = false, timer = 0, armed = false;
+  if (ok) {
+    const sh = (type, src) => { const o = gl.createShader(type); gl.shaderSource(o, src); gl.compileShader(o); return o; };
+    const prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER,
+      'attribute vec2 p;varying vec2 uv;void main(){uv=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}'));
+    // key = how much greener than red/blue; alpha ramps out over that, then green spill is clamped
+    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, `precision mediump float;uniform sampler2D t;varying vec2 uv;
+      void main(){vec3 c=texture2D(t,uv).rgb;float m=max(c.r,c.b),k=c.g-m;
+      float a=1.-smoothstep(.12,.3,k);c.g=min(c.g,m+.03);gl_FragColor=vec4(c*a,a);}`));
+    gl.linkProgram(prog); gl.useProgram(prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, 'p');
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+      [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  }
+  const pick = () => {
+    const src = SCARES[Math.random() * SCARES.length | 0];
+    if (!vid.src.endsWith(src)) { vid.src = src; vid.load(); }
+  };
+  function draw() {
+    if (!playing) return;
+    if (vid.readyState >= 2) {
+      try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, vid); }
+      catch (e) { ok = false; return end(); } // e.g. page opened via file:// — needs http(s)
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); cv.hidden = false;
+    }
+    requestAnimationFrame(draw);
+  }
+  function end() { playing = false; cv.hidden = true; schedule(); }
+  function schedule() {
+    clearTimeout(timer);
+    if (ok) { pick(); timer = setTimeout(play, rnd(...SCARE_GAP) * 1000); }
+  }
+  function play() {
+    if (document.hidden || !ok) return schedule();
+    if (gain) gain.gain.value = 1; else vid.muted = false;
+    vid.currentTime = 0;
+    vid.play().then(() => { playing = true; draw(); }, schedule);
+  }
+  vid.addEventListener('ended', end);
+  return {
+    // runs inside the "press to enter" gesture so later playback with sound is allowed (iOS/Safari)
+    unlock() {
+      if (!ok) return;
+      pick(); gain = sound.media(vid);
+      if (gain) gain.gain.value = 0; else vid.muted = true;
+      const pr = vid.play(); pr && pr.then(() => { vid.pause(); vid.currentTime = 0; }, () => {});
+    },
+    start() { if (!armed) { armed = true; schedule(); } }
+  };
+})();
+
 function type(n = 1) {
   setTyped(n); sound.tick();
   if (n < FULL.length) at(70, () => type(n + 1)); else h1.classList.remove('typing');
@@ -448,11 +520,11 @@ function finish() {
   intro.remove(); stage.style.transition = 'none'; stage.classList.add('in');
   txt.textContent = FULL; h1.classList.remove('typing');
   if (powerStart === null) powerStart = -1e9;
-  introDone = true; resize();
+  introDone = true; resize(); scare.start();
 }
 function start() {
   if (started) return;
-  started = true; sound.init(); muteBtn.hidden = false;
+  started = true; sound.init(); scare.unlock(); muteBtn.hidden = false;
   if (reduce) return finish();
   intro.classList.add('go'); sound.scan();
   at(950, () => { intro.classList.add('granted'); sound.granted(); });
@@ -460,7 +532,7 @@ function start() {
   at(1500, () => { intro.classList.add('open'); stage.classList.add('in'); powerStart = performance.now(); sound.slide(); });
   at(2500, () => type());
   at(2700, () => { intro.remove(); });
-  at(3400, () => { introDone = true; resize(); });
+  at(3400, () => { introDone = true; resize(); scare.start(); });
 }
 h1.classList.add('typing'); setTyped(0);
 intro.addEventListener('click', () => started ? finish() : start());
